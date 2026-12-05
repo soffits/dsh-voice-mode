@@ -60,14 +60,14 @@ export interface TtsEngine {
 - 解析 `<\w+(?:\s+\d+ms)?>` → 按引擎映射替换为对应 SSML/停顿/emoji
 - 返回**纯字符串**（注意：Edge 引擎后续需走 `rawToFile`/`rawToStream` 路径而非 `_SSMLTemplate`，因为后者的 `<prosody>` 包裹破坏 `<mstts:express-as>` 嵌入）
 
-**`src/tts-queue.ts` Edge 引擎 (`src/tts-queue.ts:142` 的 `EdgeTtsEngine`)**：
+**`src/tts-queue.ts` Edge 引擎 (`src/tts-queue.ts:156` 的 `EdgeTtsEngine`)**：
 - 检测 `text` 是否包含 emotion 标签（已 stripped 时不含）
 - 不含：走原 `synthesize` 路径
 - 含：切换到 rawSSML 路径（用 **`MsEdgeTTS.rawToFile` 或 `rawToStream`**（按符号定位；2026-09-14 时点 L122/L132，安装版 2.1.0 时点实测 :136 `rawToFile` / :146 `rawToStream`）—— 仓库公开 API；私有 `_rawSSMLRequest` 不可直接调用）—— 无需 fork
 
 **`src/index.ts` 的 `tapActiveStream` 定义**（`async function* tapActiveStream`；唯一调用点为 `apply` 内的 `return tapActiveStream(`；原写 `:1699`、以及 2026-10-21 前快照的 `src/index.ts:1883`、`:1000` 均已漂移——2026-10-21 R15-J 改按**符号锚**重锚，行号待最终 HEAD 稳定后统一回填）：
 - 在 `segmenter.feed(chunk.text)` 之前调 `normalizeEmotionTags(chunk.text, engine)`，把抽取到的情绪信息塞到 `enqueue` 路径
-- `SentenceSegmenter.feed` (`src/segmenter.ts:69` 类 / `:115` feed（`feed(chunk: string): string[]`，:116 调 `plainText`）) 内部 `plainText` 必须在情绪标签抽取之后调——**顺序敏感**（类锚点 `:69` 未漂移；feed 锚点原写 `:78` 已漂移 Δ37，该行实为 `private fenced = ''`）
+- `SentenceSegmenter.feed` (`src/segmenter.ts:8` `SentenceSegmenter` 重导出 `@voice-mode/core`；原 `:69` 类 / `:115` `feed(chunk: string): string[]` 调 `plainText` 为合入 core 前快照) 内部 `plainText` 必须在情绪标签抽取之后调——**顺序敏感**
 
 ### 4. 验收（必须达成）
 
@@ -76,7 +76,7 @@ export interface TtsEngine {
 - [ ] 未知标签按字面文本朗读
 - [ ] 三引擎跑通样例句 `"你好<laugh>今天天气真好"`：Kokoro 笑声 token、VITS emoji+停顿、Edge `<mstts:express-as style="cheerful">`
 - [ ] 现有 `ttsEngine: edge/vits/kokoro` 切换不影响其他字段
-- [ ] **不破坏现有不丢句不变量**：`tts-queue.ts:593-611` 重试（`MAX_SYNTH_ATTEMPTS = 3` :595）+ `:366`/`:455`/`:471`（epoch 自增：prune / cancel / re-enter）/`:490`（泵内守卫 break，另 :550 continue）不动（原写 `413-430`/`:296`/`:382`/`:416`/`:437` 全部已漂移 Δ57~Δ161，且 `:296`/`:382` 在 HEAD 无 epoch 自增语句、系幻影锚点；2026-10-21 按符号定位刷新）
+- [ ] **不破坏现有不丢句不变量**：`tts-queue.ts:677-708` 重试（`MAX_SYNTH_ATTEMPTS = 3` :677）+ `cancel`（:629）+ epoch 自增与泵内守卫 break/continue 不动（原写 `650-670`/`:413-430` 已漂移，本轮按符号定位刷新）
 
 ## 后果
 
@@ -132,7 +132,7 @@ export interface TtsEngine {
 
 4. **`<break N ms>` 语义落地** —— 段后置静音（EmotionSegment.preBreakMs 标在「break 之前的最后一段」上，语义 = 该段 PCM 合成完后插入的静音毫秒数）。sherpa-onnx 不支持 SSML 时段间停顿标签，落地通过 PCM 后处理实现（`src/tts-local.ts:519-523`（`preBreakMs`；原锚 476-481 已漂移））。
 
-5. **`<laugh>/<sigh>/<emphasis>` 剥离不读出** —— 在 `src/emotion.ts:54` `parseEmotionTags` 标签处理分支识别后丢弃（2026-10-20 收尾终检修正，原 :53 为文档注释收尾行），不进入段序列。LLM 端若需真实笑声/叹气/强调，等第二步 Edge `rawToFile/rawToStream` 路径（ADR-0007 落地顺序第 2 步，本批未实施）。
+5. **`<laugh>/<sigh>/<emphasis>` 剥离不读出** —— 在 `src/emotion.ts:9` `parseEmotionTags`（重导出 `@voice-mode/core`；原 `:54` 为合入 core 前快照）标签处理分支识别后丢弃，不进入段序列。LLM 端若需真实笑声/叹气/强调，等第二步 Edge `rawToFile/rawToStream` 路径（ADR-0007 落地顺序第 2 步，本批未实施）。
 
 **未实施的部分**（按 ADR-0007「落地顺序」第 2 步，留未来）：
 

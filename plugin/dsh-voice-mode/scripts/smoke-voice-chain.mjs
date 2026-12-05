@@ -25,6 +25,12 @@ const ttsDown = process.argv.includes('--tts-down')
 const once = process.argv.includes('--once')
 // --always：不进语音模式，readAloud=always 下经 RPC 发一条打字消息 → 回复应在当前标签页朗读；再点按钮应停止朗读
 const always = process.argv.includes('--always')
+// --multi N：同一语音会话连续 N 轮（兼容 DSHVM_MULTI / DSHVM_VC_MULTI；argv 优先）。
+// 历史包袱：隔离 wrapper 曾用 `--multi N` 传参而本脚本只读 env，导致多轮断言静默跳过；现三处统一。
+const multiArgIdx = process.argv.indexOf('--multi')
+const multiArgVal = multiArgIdx >= 0 ? Number(process.argv[multiArgIdx + 1]) : NaN
+const multiTurns = Number.isInteger(multiArgVal) && multiArgVal > 0 ? multiArgVal
+  : (Number(process.env.DSHVM_VC_MULTI) || Number(process.env.DSHVM_MULTI) || 1)
 if (!url) { console.error('用法: node scripts/smoke-voice-chain.mjs <宿主启动 URL>'); process.exit(2) }
 const here = dirname(fileURLToPath(import.meta.url))
 const cache = process.env.DSHVM_MODEL_CACHE || join(homedir(), '.cache', 'dsh-voice-mode', 'models')
@@ -76,12 +82,23 @@ if (process.env.DSHVM_ELECTRON) {
 }
 // 统计客户端自己的 SSE 流上收到的朗读音频帧与 tts-error（包装 EventSource；--loop 用）
 await page.addInitScript(() => {
-  window.__vc = { audio: 0, ttsError: 0, skip: 0, skipMax: 0 }
-  const ES = window.EventSource
+  window.__vc = { audio: 0, ttsError: 0, skip: 0, skipMax: 0, finals: 0, lastFinalId: -1, starts: 0 }
+  // Issue #78 回归口径：统计「每句的 final 帧」与「真实起播次数」——两者必须一致，
+  // 否则说明有句子收到了音频却没被播放（尾句静默/被 hold 吞掉/解码后未调度）。
+  const wrap = window.EventSource
   window.EventSource = function (u, o) {
-    const e = new ES(u, o)
+    const e = new wrap(u, o)
     if (String(u).includes('/voice-mode/stream')) {
-      e.addEventListener('audio', () => { window.__vc.audio++ })
+      e.addEventListener('audio', (ev) => {
+        window.__vc.audio++
+        try {
+          const f = JSON.parse(ev.data)
+          if (f && f.final) {
+            window.__vc.finals++
+            window.__vc.lastFinalId = Math.max(window.__vc.lastFinalId, Number(f.sentenceId) || 0)
+          }
+        } catch {}
+      })
       e.addEventListener('tts-error', () => { window.__vc.ttsError++ })
       e.addEventListener('focus', (ev) => { window.__vc.focus = ev.data })
       e.addEventListener('turn', (ev) => { window.__vc.turn = ev.data })
@@ -89,8 +106,57 @@ await page.addInitScript(() => {
     }
     return e
   }
-  window.EventSource.prototype = ES.prototype
+  window.EventSource.prototype = wrap.prototype
+  // 真实起播计数：Web Audio 主路径（每句一次 start）；降级 <audio> 也计入（语义都是「真的播了」）
+  try {
+    const proto = window.AudioBufferSourceNode && window.AudioBufferSourceNode.prototype
+    if (proto) {
+      const origStart = proto.start
+      proto.start = function (...args) {
+        try { window.__vc.starts++ } catch {}
+        return origStart.apply(this, args)
+      }
+    }
+    const mediaProto = window.HTMLMediaElement && window.HTMLMediaElement.prototype
+    if (mediaProto) {
+      const origPlay = mediaProto.play
+      mediaProto.play = function (...args) {
+        try { if (this.getAttribute && this.getAttribute('data-dshvm-tts')) window.__vc.starts++ } catch {}
+        return origPlay.apply(this, args)
+      }
+    }
+  } catch {}
 })
+/** 读快捷菜单全部项（label/disabled）；菜单未开 → open=false。 */
+const readMenuItems = (page) =>
+  page.evaluate(() => {
+    const menu = document.querySelector('[role="menu"]')
+    if (!menu) return { open: false, items: [] }
+    return { open: true, items: Array.from(menu.querySelectorAll('button')).map((b) => ({ label: (b.textContent || '').trim(), disabled: !!b.disabled })) }
+  })
+
+/** 右键打开语音快捷菜单并读取菜单项。 */
+const openMenu = async (page) => {
+  await page.click('[data-dshvm="mic"]', { button: 'right' }).catch(() => {})
+  await page.waitForTimeout(600)
+  return readMenuItems(page)
+}
+
+const REPLAY_LAST = /重播上一句|Replay last sentence/
+const REPLAY_TURN = /重播上一轮|Replay last reply/
+/** 在菜单项里按文案正则找目标项。 */
+const findMenuItem = (menu, re) => menu.items.find((it) => re.test(it.label)) || null
+/** 点击菜单里匹配文案的项；返回是否点到（点击走 DOM click，不依赖 Playwright 可点性）。 */
+const clickMenuItem = async (page, re) =>
+  page.evaluate((pattern) => {
+    const rx = new RegExp(pattern)
+    const menu = document.querySelector('[role="menu"]')
+    const b = menu && Array.from(menu.querySelectorAll('button')).find((x) => rx.test(x.textContent || ''))
+    if (!b) return false
+    b.click()
+    return true
+  }, re.source)
+
 const texts = []
 const asrStatus = []
 page.on('response', async (r) => {
@@ -134,6 +200,19 @@ const mic = await page.waitForSelector('[data-dshvm="mic"]', { timeout: 30000 })
 if (!mic) { bad('mic 按钮未渲染'); await closer(); process.exit(1) }
 ok('mic 按钮渲染（当前会话已选中）')
 
+// Issue #48：快捷菜单必须出现「重播上一句 / 重播上一轮」；首次进入无历史时都应为**禁用**态
+// （「出现」与「禁用」都要断言，否则禁用逻辑坏了也全绿）。
+{
+  const menu = await openMenu(page)
+  const last = findMenuItem(menu, REPLAY_LAST)
+  const turn = findMenuItem(menu, REPLAY_TURN)
+  menu.open && last && last.disabled && turn && turn.disabled
+    ? ok('快捷菜单含「重播上一句 / 重播上一轮」（无历史时禁用）')
+    : bad(`快捷菜单重播项异常（open=${menu.open} last=${JSON.stringify(last)} turn=${JSON.stringify(turn)}）`)
+  await page.keyboard.press('Escape').catch(() => {})
+  await page.waitForTimeout(300)
+}
+
 if (always) {
   const st = await page.evaluate(async () => (await fetch('/voice-mode/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ readAloud: 'always' }) })).status)
   st === 200 ? ok('朗读范围已设为 always') : bad(`设置 always 失败（HTTP ${st}）`)
@@ -158,6 +237,21 @@ if (always) {
   if (!reading) console.log('  诊断：最后 focus 事件', vc.focus, '最后 turn', vc.turn)
   reading ? ok(`always：未进语音模式也在本标签页朗读（${vc.audio} 帧，按钮进入朗读态）`) : bad(`always：90s 内没有开始朗读（音频帧 ${vc.audio}）`)
   if (reading) {
+    // Issue #78：always 路径同样要求「每句 final 帧 → 一次真实起播」，之后再做停止朗读验证。
+    let prevAudio = -1
+    let stableCount = 0
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(500)
+      const cur = await page.evaluate(() => window.__vc)
+      if (cur.audio === prevAudio) stableCount++
+      else { stableCount = 0; prevAudio = cur.audio }
+      if (stableCount >= 6) break
+    }
+    const last = await page.evaluate(() => window.__vc)
+    const fmt = `final 句=${last.finals}（最后 id=${last.lastFinalId}）/ 真实起播=${last.starts}`
+    last.finals > 0 && last.starts >= last.finals
+      ? ok(`always：每句 final 帧都真实起播（${fmt}，含最后一句）`)
+      : bad(`always：有句子收到音频却未起播（${fmt}）——尾句静默缺陷回归`)
     await page.click('[data-dshvm="mic"]')
     let stopped = false
     for (let i = 0; i < 20 && !stopped; i++) {
@@ -241,6 +335,100 @@ if (ttsDown && heard) {
   for (let i = 0; i < 90 && vc.audio < 1; i++) { await page.waitForTimeout(1000); vc = await page.evaluate(() => window.__vc) }
   vc.audio >= 1 ? ok(`LLM 回复的朗读音频帧到达客户端（${vc.audio} 帧）——说话→识别→发送→回复→朗读 闭环成立`) : bad('90s 内客户端未收到朗读音频帧（自动发送/LLM/TTS 链路中断）')
   vc.ttsError === 0 ? ok('tts-error 0') : bad(`出现 tts-error ×${vc.ttsError}`)
+  // Issue #78：每句 final 帧必须对应一次真实起播；尾句也不例外（旧缺陷正是「帧到齐但最后一句不播」）
+  if (vc.audio >= 1) {
+    let prev = -1
+    let stable = 0
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(500)
+      vc = await page.evaluate(() => window.__vc)
+      if (vc.audio === prev) stable++
+      else { stable = 0; prev = vc.audio }
+      if (stable >= 6) break // 3s 无新帧 → 本轮朗读已收尾
+    }
+    const { finals, starts, lastFinalId } = vc
+    const fmt = `final 句=${finals}（最后 id=${lastFinalId}）/ 真实起播=${starts}`
+    finals > 0 && starts >= finals
+      ? ok(`每句 final 帧都真实起播（${fmt}，含最后一句）`)
+      : bad(`有句子收到音频却未起播（${fmt}）——尾句静默缺陷回归`)
+  }
+  // --multi N / DSHVM_VC_MULTI=N / DSHVM_MULTI=N：同一语音会话连续 N 轮，逐轮断言「每句 final 帧 → 真实起播」。
+  // 单轮通过不代表多轮通过——跨回合状态（seq/拒绝线/队列回收/焦点）只在第 2 轮起出现。
+  if (multiTurns > 1) {
+    const activeSid = await page.evaluate(async () => (await (await fetch('/voice-mode')).json()).active)
+    for (let turn = 2; turn <= multiTurns; turn++) {
+      await page.evaluate(() => { window.__vc.audio = 0; window.__vc.finals = 0; window.__vc.starts = 0; window.__vc.lastFinalId = -1 })
+      const status = await page.evaluate(async ([sid, t]) => {
+        const r = await fetch('/api/session/prompt', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'client-request', rpcId: 'vc-mt-' + t, method: 'session/prompt', payload: { args: { request: { sessionId: sid, requestId: 'vc-mt-req-' + t, mode: 'queue', content: [{ type: 'text', text: '请用中文连续说三句关于第' + t + '个话题的短句，每句以句号结尾，不要列表和代码。' }] } } } }),
+        })
+        return r.status
+      }, [activeSid, turn])
+      let prevAudio = -1
+      let stableTurns = 0
+      let mv = { audio: 0, finals: 0, starts: 0 }
+      for (let i = 0; i < 120; i++) {
+        await page.waitForTimeout(500)
+        mv = await page.evaluate(() => window.__vc)
+        if (mv.audio === prevAudio) stableTurns++
+        else { stableTurns = 0; prevAudio = mv.audio }
+        if (mv.finals > 0 && stableTurns >= 6) break
+      }
+      const mfmt = `turn=${turn} http=${status} audio=${mv.audio} final=${mv.finals} 起播=${mv.starts}`
+      mv.finals > 0 && mv.starts >= mv.finals
+        ? ok(`多轮第 ${turn} 轮：每句 final 帧都真实起播（${mfmt}）`)
+        : bad(`多轮第 ${turn} 轮：有句子收到音频却未起播（${mfmt}）`)
+    }
+  }
+  // Issue #48：真实点一次「重播上一句」——菜单项应可用，点击后新增一次真实起播
+  //（重播走本地缓存字节，不再请求 TTS；starts 必须 +1 才算真的播出来）。
+  if (!once && !always && vc.finals > 0) {
+    const before = await page.evaluate(() => window.__vc.starts)
+    const menuState = await openMenu(page)
+    const lastItem = findMenuItem(menuState, REPLAY_LAST)
+    if (lastItem && !lastItem.disabled) {
+      await clickMenuItem(page, REPLAY_LAST)
+      let after = before
+      for (let i = 0; i < 30; i++) {
+        await page.waitForTimeout(300)
+        after = await page.evaluate(() => window.__vc.starts)
+        if (after > before) break
+      }
+      after > before
+        ? ok(`重播上一句：点击后真实起播（starts ${before} → ${after}）`)
+        : bad(`重播上一句：点击后未起播（starts ${before} → ${after}）`)
+    } else {
+      bad(`重播上一句：有历史时菜单项仍不可用（item=${JSON.stringify(lastItem)}）`)
+    }
+    await page.keyboard.press('Escape').catch(() => {})
+    await page.waitForTimeout(300)
+  }
+  // Issue #48：真实点一次「重播上一轮」，starts 增量应等于最近一轮的 final 句数
+  //（单回合场景可精确断言；多轮 E2E 下各轮 counters 已重置，只断言「有起播」）。
+  if (!once && !always && vc.finals > 0) {
+    const beforeTurn = await page.evaluate(() => window.__vc.starts)
+    const menuTurnState = await openMenu(page)
+    const turnItem = findMenuItem(menuTurnState, REPLAY_TURN)
+    if (turnItem && !turnItem.disabled) {
+      await clickMenuItem(page, REPLAY_TURN)
+      let afterTurn = beforeTurn
+      for (let i = 0; i < 40; i++) {
+        await page.waitForTimeout(300)
+        afterTurn = await page.evaluate(() => window.__vc.starts)
+        if (afterTurn > beforeTurn) break
+      }
+      const delta = afterTurn - beforeTurn
+      const exact = multiTurns === 1 ? vc.finals : null
+      delta >= 1 && (exact === null || delta === exact)
+        ? ok(`重播上一轮：点击后真实起播（starts ${beforeTurn} → ${afterTurn}，+${delta}${exact === null ? '' : `，等于该轮 ${exact} 句`}）`)
+        : bad(`重播上一轮：起播数异常（+${delta}，期望${exact === null ? '≥1' : exact}）`)
+    } else {
+      bad(`重播上一轮：有历史时菜单项仍不可用（item=${JSON.stringify(turnItem)}）`)
+    }
+    await page.keyboard.press('Escape').catch(() => {})
+    await page.waitForTimeout(300)
+  }
   if (once && vc.audio >= 1) {
     // once：回复读完（回合结束 + host tts-idle + 本地播完 + 1.2s 稳定窗）后自动退出，按钮回到未激活
     let exited = false

@@ -40,12 +40,16 @@ fi
 echo "   内存检查通过：available ${MEM_AVAIL_MB}MB"
 
 # 凭据注入：值只进本进程与 dsh 子进程 env；不写入任何文件 / 日志
-# 已在环境里（如 DEEPSEEK_API_KEY=… bash scripts/full-e2e.sh …）则直接用，否则读 /root/.env
+# 已在环境里（如 DEEPSEEK_API_KEY=… bash scripts/full-e2e.sh …）则直接用，否则按 DSHVM_ENV_FILE 或本地未入库 .env 读取
 if [ -z "${DEEPSEEK_API_KEY:-}" ]; then
-  if ! grep -q '^DEEPSEEK_API_KEY=' /root/.env 2>/dev/null; then
-    echo "✗ 环境变量与 /root/.env 均无 DEEPSEEK_API_KEY"; exit 2
+  ENV_FILE="${DSHVM_ENV_FILE:-.env}"
+  if [ ! -f "$ENV_FILE" ] && [ -f "$HOME/.env" ]; then
+    ENV_FILE="$HOME/.env"
   fi
-  DEEPSEEK_API_KEY="$(grep '^DEEPSEEK_API_KEY=' /root/.env | cut -d= -f2-)"
+  if ! grep -q '^DEEPSEEK_API_KEY=' "$ENV_FILE" 2>/dev/null; then
+    echo "✗ 环境变量与本地 .env 均无 DEEPSEEK_API_KEY（可通过 DEEPSEEK_API_KEY=... 或 DSHVM_ENV_FILE=... 传入）"; exit 2
+  fi
+  DEEPSEEK_API_KEY="$(grep '^DEEPSEEK_API_KEY=' "$ENV_FILE" | cut -d= -f2-)"
 fi
 export DEEPSEEK_API_KEY
 
@@ -240,10 +244,24 @@ RPC_TTS_ERR="${RPC_TTS_ERR:-0}"
   echo "   ----------------"
 } 2>/dev/null
 
+# --always 模式的前提是「没有活跃语音会话」（always-tap 只在 activeVoiceSession 为空时生效），
+# 而上面的 RPC 步骤 toggle 之后会残留 active。不关掉的话，打字消息的回复不会被 tap，
+# 表现为「90s 内没有开始朗读（音频帧 0）」——是编排缺陷，不是产品缺陷。
+if [ -n "${DSHVM_VC_ALWAYS:-}" ]; then
+  RPC_SID="$(grep -oE 'SID_FOR_CLEANUP=[^ ]+' "$RPC_OUT" 2>/dev/null | head -1 | cut -d= -f2)"
+  if [ -n "$RPC_SID" ]; then
+    curl -s -b "$COOKIE_FILE" -H "Origin:$BASE" -X POST -H 'content-type: application/json' \
+      -d "{\"sessionId\":\"$RPC_SID\",\"on\":false}" "$BASE/voice-mode/toggle" >/dev/null 2>&1 || true
+    echo "   (always 模式：已关闭 RPC 步骤残留的语音会话)"
+  fi
+fi
+
 # DSHVM_VOICE_LOOP=1：语音完整闭环（真实语音→识别→自动发送→真 LLM 回复→朗读帧到达客户端；需本机已缓存 VITS/zipformer 模型）
+# --multi N / DSHVM_VC_MULTI=N / DSHVM_MULTI=N：同一语音会话连续 N 轮（smoke-voice-chain 侧三处统一，argv 优先）。
 if [ -n "${DSHVM_VOICE_LOOP:-}" ]; then
   echo "== 语音完整闭环（真 LLM）=="
-  node "$(dirname "$0")/smoke-voice-chain.mjs" "$URL" --loop ${DSHVM_TTS_DOWN:+--tts-down} ${DSHVM_VC_ONCE:+--once} ${DSHVM_VC_ALWAYS:+--always} || fail=1
+  if [ -n "${DSHVM_MULTI:-}" ] && [ -z "${DSHVM_VC_MULTI:-}" ]; then export DSHVM_VC_MULTI="$DSHVM_MULTI"; fi
+  node "$(dirname "$0")/smoke-voice-chain.mjs" "$URL" --loop ${DSHVM_TTS_DOWN:+--tts-down} ${DSHVM_VC_ONCE:+--once} ${DSHVM_VC_ALWAYS:+--always} ${DSHVM_VC_MULTI:+--multi "$DSHVM_VC_MULTI"} || fail=1
 fi
 
 if [ -n "${DSHVM_TTS_DOWN:-}" ]; then

@@ -138,6 +138,11 @@ await buildAtomically({
   bundle: true,
   format: 'esm',
   platform: 'node',
+  // Issue #78：构建标签（git 短哈希）统一经 banner 写入 globalThis，宿主与客户端同一机制：
+  // 不用 esbuild define——define 会把标识符内联成字面量，check-lib-drift 的行级归一化只认
+  // `globalThis.__DSHVM_BUILD_TAG__ = "…"` 这类固定形态，内联字面量会导致每次提交都被判
+  // 「产物漂移」。banner 文本不参与打包分析，归一化按整行忽略即可。
+  banner: { js: `globalThis.__DSHVM_BUILD_TAG__ = ${JSON.stringify(BUILD_TAG)};` },
   plugins: [
     {
       name: 'msedge-tts-local-cjs',
@@ -210,12 +215,10 @@ await buildAtomically({
   // Keep native dynamic import() as-is (do not bundle). The client loads no code from a CDN at runtime.
   supported: { 'dynamic-import': true },
   external: PLATFORM_EXTERNALS,
-  define: {
-    __BUILD_TAG__: JSON.stringify(BUILD_TAG),
-    __AUDIO_WORKLET__: JSON.stringify(AUDIO_WORKLET_SOURCE),
-  },
+  define: { __AUDIO_WORKLET__: JSON.stringify(AUDIO_WORKLET_SOURCE) },
   banner: {
     js:
+      `globalThis.__DSHVM_BUILD_TAG__ = ${JSON.stringify(BUILD_TAG)};\n` +
       `window.__ModuleLoader__.load({ id: ${JSON.stringify(PKG_ID)}, factory: (require) => {\n` +
       'var module = { exports: {} }; var exports = module.exports;',
   },
@@ -225,4 +228,140 @@ await buildAtomically({
   logLevel: 'info',
 })
 
-console.log(`[dsh-voice-mode] build done: ${outdir}/index.js (host) + ${outdir}/sense-worker.mjs + ${outdir}/tts-vits-worker.cjs + ${outdir}/client.js (browser)`)
+// --- Public TypeScript declarations for host entry (enables npm [TS] badge & IDE types without leaking devDependencies) ---
+const INDEX_DTS = `import type { Context } from '@deepseek-ai/cordis'
+import type z from '@deepseek-ai/schemastery'
+
+export declare const name = 'voice-mode'
+export declare const inject: string[]
+
+export type TtsEngineKind = 'edge' | 'vits' | 'kokoro' | 'openai' | 'mimo'
+export type KokoroModel = 'int8' | 'fp32'
+
+export interface AsrReplacement {
+  from: string[]
+  to: string
+}
+
+export interface OpenAiTtsConfig {
+  baseUrl: string
+  apiKey: string
+  apiKeys: Record<string, string>
+  model: string
+  voice: string
+  instructions: string
+  responseFormat: 'mp3' | 'wav'
+  timeoutMs: number
+  fallback: 'none' | 'vits' | 'kokoro'
+  fallbackVoice: string
+}
+
+export declare const OpenAiTtsConfig: z<OpenAiTtsConfig>
+
+export interface MimoTtsConfig {
+  apiKey: string
+  baseUrl: string
+  model: string
+  voice: string
+  instructions: string
+  responseFormat: 'wav' | 'mp3'
+  timeoutMs: number
+  fallback: 'none' | 'vits' | 'kokoro'
+  fallbackVoice: string
+}
+
+export declare const MimoTtsConfig: z<MimoTtsConfig>
+
+export interface VoiceSettingsValue {
+  ttsEngine: TtsEngineKind
+  kokoroModel: KokoroModel
+  voice: string
+  rate: number
+  interruptLevel: 0 | 1 | 2
+  silenceMs: number
+  idleTimeoutMinutes: number
+  modelHost: string
+  autoSend: boolean
+  autoResume: boolean
+  mode: 'toggle' | 'hold' | 'once'
+  readAloud: 'voice' | 'always' | 'off'
+  showCaptions: boolean
+  showStatusBar: boolean
+  bargeInMode: 'auto' | 'manual' | 'detect'
+  echoGateDb: number
+  shortcut: string
+  composerShortcut: string
+  spokenFormat: boolean
+  senseVoice: boolean
+  wakeWord: string
+  toolBeep: boolean
+  senseITN: boolean
+  captionFontSize: 0 | 1 | 2 | 3
+  captionMaxWidth: 0 | 1 | 2
+  backchannelYield: boolean
+  bargeInSalvage: boolean
+  asrReplacements: AsrReplacement[]
+  llmCorrect: boolean
+  openaiPreset: string
+  openaiBaseUrl: string
+  openaiModel: string
+  openaiApiKey: string
+  openaiApiKeys: Record<string, string>
+  mimoApiKey: string
+  yieldMs: number
+}
+
+export declare function createVoiceSettingsSchema(defs?: Partial<VoiceSettingsValue>): z<VoiceSettingsValue>
+export declare const VoiceSettingsSchema: z<VoiceSettingsValue>
+
+export interface Config {
+  enabled: boolean
+  cacheDir: string
+  modelHost: string
+  ttsEngine: TtsEngineKind
+  kokoroModel: KokoroModel
+  openaiTts: OpenAiTtsConfig
+  mimoTts: MimoTtsConfig
+  allowLan: boolean
+  asrReplacements: AsrReplacement[]
+  allowCustomModelHost: boolean
+  voice: string
+  rate: number
+  interruptLevel: 0 | 1 | 2
+  silenceMs: number
+  idleTimeoutMinutes: number
+  autoSend: boolean
+  autoResume: boolean
+  mode: 'toggle' | 'hold' | 'once'
+  readAloud: 'voice' | 'always' | 'off'
+  showCaptions: boolean
+  showStatusBar: boolean
+  bargeInMode: 'auto' | 'manual' | 'detect'
+  echoGateDb: number
+  shortcut: string
+  composerShortcut: string
+  spokenFormat: boolean
+  senseVoice: boolean
+  wakeWord: string
+  toolBeep: boolean
+  senseITN: boolean
+  captionFontSize: 0 | 1 | 2 | 3
+  captionMaxWidth: 0 | 1 | 2
+  backchannelYield: boolean
+  bargeInSalvage: boolean
+  llmCorrect: boolean
+  yieldMs: number
+}
+
+export declare const Config: z<Config>
+
+export declare function apply(ctx: Context, config: Config): void
+`
+{
+  const dtsOut = join(outdir, 'index.d.ts')
+  const dtsTmp = join(outdir, `.tmp-index.d.ts-${process.pid}`)
+  writeFileSync(dtsTmp, INDEX_DTS)
+  renameSync(dtsTmp, dtsOut)
+}
+
+console.log(`[dsh-voice-mode] build done: ${outdir}/index.js (host) + ${outdir}/index.d.ts + ${outdir}/sense-worker.mjs + ${outdir}/tts-vits-worker.cjs + ${outdir}/client.js (browser)`)
