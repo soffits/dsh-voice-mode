@@ -1,13 +1,19 @@
 {
   "name": "dsh-voice-mode",
-  "description": "Voice plugin for DeepSeek Harness: local streaming speech recognition into editable drafts, sentence-by-sentence read-aloud with captions, and voice interruption. Edge online or local VITS/Kokoro TTS; host compatibility is bounded by engines.dsh.",
+  "description": "DSH 语音插件：本地流式语音识别输入、按住说话、回复朗读、实时字幕与发声打断（含 VITS/Kokoro/Edge/OpenAI/MiMo）。",
+  "author": {
+    "name": "qishuilalala",
+    "url": "https://github.com/qishuilalala"
+  },
   "icon": "./icon.svg",
-  "version": "0.7.38",
+  "version": "0.7.52",
   "type": "module",
   "main": "lib/index.js",
+  "types": "./lib/index.d.ts",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/qishuilalala/dsh-voice-mode.git"
+    "url": "git+https://github.com/qishuilalala/dsh-voice-mode.git",
+    "directory": "plugin/dsh-voice-mode"
   },
   "homepage": "https://github.com/qishuilalala/dsh-voice-mode#readme",
   "bugs": {
@@ -26,6 +32,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/index.d.ts",
     "lib/msedge-tts.cjs",
     "lib/tts-vits-worker.cjs",
     "lib/client.js",
@@ -42,6 +49,7 @@
     "README.md",
     "README.en.md",
     "LICENSE",
+    "NOTICE",
     "THIRD_PARTY_NOTICES.md",
     "SECURITY.md"
   ],
@@ -51,6 +59,7 @@
     "prepack": "node build.mjs",
     "test": "node scripts/run-tests.mjs",
     "verify:client": "node test/verify-client.mjs",
+    "verify:l4": "node test/l4-real-llm.mjs",
     "prefetch": "node scripts/prefetch.mjs",
     "list-voices": "node scripts/list-voices.mjs",
     "bench-asr": "node scripts/bench-asr.mjs",
@@ -64,6 +73,9 @@
     "smoke:runtime": "bash scripts/smoke-runtime.sh",
     "verify:dual": "bash scripts/verify-dual.sh",
     "e2e:full": "bash scripts/full-e2e.sh",
+    "check:engines": "node scripts/check-engines-matrix.mjs",
+    "check:release-sync": "node scripts/check-release-sync.mjs",
+    "check:store": "node scripts/check-store-status.mjs",
     "check:root-manifest": "node scripts/check-root-manifest.mjs"
   },
   "dsh": {
@@ -87,11 +99,11 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.5",
-    "sherpa-onnx": "^1.13.6",
-    "sherpa-onnx-node": "1.13.6"
+    "sherpa-onnx": "^2.0.3",
+    "sherpa-onnx-node": "2.0.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/cordis": "^4.0.1 || ^4.2.0-alpha.1",
     "react": "^18.2.0"
   },
   "devDependencies": {
@@ -102,40 +114,30 @@
     "@deepseek-ai/dsh-system-prompt": "0.1.5-rc.3",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
+    "@voice-mode/core": "file:./vendor/voice-mode-core-0.1.0.tgz",
     "esbuild": "^0.28.2",
     "msedge-tts": "^2.1.1",
-    "playwright-core": "1.65.0",
+    "playwright-core": "1.65.1",
     "typescript": "^5.9.2"
   },
   "keywords": [
     "dsh",
     "dsh-plugin",
+    "dsh-bundle",
     "deepseek-harness",
     "voice",
-    "voice-mode",
-    "speech",
-    "asr",
-    "tts",
+    "voice-assistant",
     "speech-to-text",
     "text-to-speech",
-    "speech-recognition",
-    "full-duplex",
-    "duplex",
+    "stt",
+    "tts",
+    "asr",
+    "push-to-talk",
     "barge-in",
-    "captions",
-    "wake-word",
-    "local-asr",
-    "on-device",
-    "zipformer2",
-    "sensevoice",
-    "kokoro",
+    "offline",
+    "sherpa-onnx",
     "msedge-tts",
-    "chinese",
-    "语音",
-    "字幕",
-    "打断",
-    "中文",
-    "本地识别"
+    "语音"
   ],
   "publishConfig": {
     "access": "public"

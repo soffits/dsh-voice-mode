@@ -47,7 +47,7 @@ AEC 之后仍留在麦克风信号里的回声 + 用户语音。`echoLevels().re
 | 实例 | 阈值 | 用途 | 位置 |
 |---|---|---|---|
 | 端点 VAD | 0.5（保守） | 断句：静音 ≥ silenceMs（默认 1.5s）判一句说完 | `src/asr-host.ts` `newVad` |
-| 检测 VAD | 0.35（灵敏） | 打断：抓人声前沿 | `src/asr-host.ts:371`（`const vad = newVad(vadPath, 0.35)`；原锚点 `:330`/`:355` 均为 2026-10-21 前快照，已随 R15 各批重写漂移，本轮按冻结后的工作区源码刷新） |
+| 检测 VAD | 0.35（灵敏） | 打断：抓人声前沿 | `src/asr-host.ts:441`（`const vad = newVad(vadPath, 0.35)`；原锚点 `:371`/`:330`/`:355` 已漂移，本轮刷新） |
 
 两者不共享状态——朗读期的回声若混入端点 VAD 会污染断句。
 
@@ -77,7 +77,7 @@ AI 朗读期间的独立上行：AEC 后的麦克风帧送 host 检测 VAD，不
 AI 朗读时用户开口，朗读立即停止且用户的话被听见。本项目的完整动作：本地停播 → TTS 队列 epoch++ → host 取消当前 LLM 回合（`keepInbox: true`）→ 丢弃残留段（`src/client.tsx` `hardBreak`）。
 
 **确认帧（confirm frames）**
-`isSpeech` 连续为真多少拍才判"真的是人在说话"。`interruptLevel` 0/1/2 → 3/2/1 帧（`src/client.tsx:60` `INT_CONFIRM_FRAMES`，:59 为其文档注释；原锚点 `:38` 为 2026-10-21 前快照，已随 R15 各批重写漂移，本轮按冻结后的工作区源码刷新）。**注意：0 是高门槛（最稳最慢），数值越大门槛越低。**
+`isSpeech` 连续为真多少拍才判"真的是人在说话"。`interruptLevel` 0/1/2 → 3/2/1 帧（`src/client.tsx` 的 `INT_CONFIRM_FRAMES`（按符号定位，注释在其上方）；原锚点 `:38` 为 2026-10-21 前快照，已随 R15 各批重写漂移，本轮按冻结后的工作区源码刷新）。**注意：0 是高门槛（最稳最慢），数值越大门槛越低。**
 
 **打断确认延迟（confirmMs）**
 VAD 首次判真 → 触发 `hardBreak` 的耗时。当前实测 ≈525ms（CONTEXT.md）。
@@ -88,11 +88,11 @@ AI 被自己的回声打断——本项目最严重的体验故障，ADR-0001 �
 **自聊（self-talk）**
 TTS 回声被识别成用户输入并自动发送，形成 AI 与自己对话。防护：朗读期语音帧不入段，且朗读期的 finalize 一律丢弃（`src/asr.ts` `finalizeSegment` 的播放门）。
 
-**toggle / hold**
-两种交互模式。`toggle` 持续聆听、停顿自动断句；`hold` 按住说话、松手即发（绕过 VAD 门控）。
+**toggle / hold / once**
+三种交互模式。`toggle` 持续聆听、停顿自动断句；`hold` 按住说话（按住麦克风按钮或键盘 `Ctrl` / Mac `⌃ Control`）、松手即发；`once` 说一句并在本轮回复自然朗读结束后自动退出。
 
-**bargeInMode: auto / manual**
-`auto` 声学自动打断；`manual` 长按显式打断。**外放且原生 AEC 失效时 `manual` 是正解而非降级**——见 ADR-0001 的物理边界。
+**bargeInMode: detect / auto / manual**
+`detect` 自动探测浏览器原生 AEC（生效则走 `auto`，未生效则在朗读播放期回落 `manual`）；`auto` 声学自动打断；`manual` 空闲期正常说话或触发唤醒词，仅朗读播放期需按住麦克风或 `Ctrl` 显式打断。**外放且原生 AEC 失效时 `manual` 是合理选择而非缺陷**——见 ADR-0001 的物理边界。
 
 **唤醒词门（wake gate）**
 配置 `wakeWord` 后先进 `wake` 待机态，partial 命中唤醒词才正式开口。仅 `toggle` 模式生效。
@@ -105,7 +105,7 @@ TTS 回声被识别成用户输入并自动发送，形成 AI 与自己对话。
 ## 合成与播放
 
 **TTS 引擎**
-`edge`（微软云端，默认，MP3）｜`vits`（本地纯中文，WAV）｜`kokoro`（本地中英混读，int8 默认 / fp32，WAV）。统一在 `TtsEngine` 接口后（`src/tts-queue.ts`）。
+`edge`（微软云端，默认，MP3）｜`vits`（本地纯中文，WAV）｜`kokoro`（本地中英混读，int8 默认 / fp32，WAV）｜`openai`（OpenAI 兼容 `POST /v1/audio/speech` 服务，含内置预设与自定义端点）｜`mimo`（小米 MiMo 语音合成，独立密钥）。统一在 `TtsEngine` 接口后（`src/tts-queue.ts`）。
 
 **句帧（TtsChunkFrame）**
 TTS 下行单元：`sentenceId`（句序）+ `chunkId`（句内块序）+ `final`（末块携带字幕文本）+ base64 音频。**协议支持分块，当前实现只发单块**（整句合成完才下发）——见评审 §2.3 I2。
@@ -154,7 +154,7 @@ TTS 下行单元：`sentenceId`（句序）+ `chunkId`（句内块序）+ `final
 
 ## 相关文档
 
-- [评审：当前得失与推进方向](review-2026-08-30.md)
+- [历史评审：早期得失与推进方向](archive/reviews/review-2026-08-30.md)
 - [ADR-0001 回声消除以浏览器原生 AEC 为主](adr/0001-native-aec-primary.md)
 - [ADR-0002 客户端注入锚点取新旧版本交集](adr/0002-dual-version-compat.md)
 - [ADR-0003 打断 VAD 服务端 Silero（提议下沉客户端）](adr/0003-server-side-vad.md)

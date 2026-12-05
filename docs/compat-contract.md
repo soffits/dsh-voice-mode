@@ -1,27 +1,31 @@
-# dsh-voice-mode 双向兼容性契约与对抗性审查报告
+# dsh-voice-mode 宿主与平台兼容性契约
 
-> 使用口径：本文按日期和版本保留历史验证，不代表所有宿主/平台已测。当前包声明 `>=0.1.1-rc.2 <0.3.0-0`，具体已验证对象见各节；main 与 npm 发布状态见[首页](../README.md)。旧节的类型、端点和行号应按其版本解读。
+> 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。当前包声明 `>=0.1.1-rc.2 <0.3.0-0`；现行发布状态见[首页](../README.md)。历史小节中的类型、端点和行号按其记录时点解读。
 
-> 生成：2026-09-02 · 目标：保持对旧 dsh 0.1.1 与新版 0.1.2（及后续）的双向兼容，持续跟上 dsh 步伐。
-> 方法：第一性原理枚举 voice-mode 全部「接口面」（契约点），逐点用**实际类型面**（`npm pack` 各版本子包的 `.d.ts`/`.js`）核对 0.1.1-rc.2 vs 0.1.2-alpha.4，不凭记忆。
+## 现行验证集与跨平台矩阵（2026-11-21）
 
-## 现行验证集与历史档案（2026-11-12）
+默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.2.2-rc.5`（registry 当前 `latest=0.2.2-rc.5`、`next=0.2.2-rc.5`、`alpha=0.2.2-alpha.3`）。
 
-按治理决策 5，默认集合取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新一个已验证版本 + 上游当前 latest/next**，去重。这里的小版本线按 `0.1.1`、`0.1.2` 等完整三段分组。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.2.2-rc.2`；registry 当日 `latest=0.2.2-rc.1`、`next=0.2.2-rc.2`，故 rc.1 仍保留。
+默认 9 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 8 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界）。历史全集共 **27 版**锚点/双端类型 + **24 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
 
-默认 9 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`。每版继续检查 9 个锚点和 host/client 两套类型；其中 8 个核心继续完整 runtime 冒烟。`0.1.2-rc.1` 原本没有纳入核心冒烟，不把该缺口记成通过。CI 类型检查采用这 9 版，脚本列表是真源，步骤名与实参一致。
+### 运行时、架构与客户端兼容边界
 
-新上游版本先补锚点、双类型及隔离核心/浏览器验证，必要时补 cordis 映射并保留旧映射；实证与未完成层分别记入本文。补验通过后更新脚本中的现行集合与历史全集、CI 和当前兼容说明；若替换某线最新版本，旧版转档案，仍是区间端点或 latest/next 的版本除外。不运行时自动追浮动标签，不因纯补验发版，不删除下方任何历史实证。alpha 等其它标签仍由巡检对历史全集核查，latest/next 则必须在现行集合中。
+| 维度 | 支持范围与机制 | 降级与已知边界 |
+| --- | --- | --- |
+| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.3.0-0`（现行 9 版 CI 类型矩阵与锚点守卫，历史 27 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.3.0-0` 防止未验证大版本预发布被自动放行 |
+| **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `DSHVM_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
+| **操作系统与 CPU 架构** | WASM 识别（zipformer2 + Silero VAD + SenseVoice）与纯 WASM 本地 `vits` 跨平台通用；原生 `kokoro`（`sherpa-onnx-node`）预编译覆盖 macOS `arm64/x64`、Linux `x64/arm64`（glibc）、Windows `x64/ia32` | `sherpa-onnx-node` 仅在选择 `kokoro` 时按需动态加载：Windows `arm64` 或 Linux `musl` 等无预编译原生插件的平台不会拖崩 `vits` 或在线引擎 |
+| **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge 103+、Firefox 100+、Safari 16+（要求安全上下文 `localhost` / `HTTPS` / `dsh-app://`） | 采集优先 `AudioWorklet`、自动回退 `ScriptProcessor` 并按实际采样率重采样；Safari/耳机无原生 `echoCancellation` 时自动启用 `NlmsAec` 并在 `detect` 档回落朗读期手动打断；macOS 兼容 `ctrl+click` 右键防误触；触屏粗指针自动展示旁侧 `⋯` 快捷菜单 |
 
 在插件目录手工复验：
 
 ```bash
-bash scripts/verify-dual.sh --list          # 当前默认集合
-bash scripts/verify-dual.sh --list --full   # 24 版历史全集
-bash scripts/ensure-core.sh 0.1.5-rc.2      # 准备隔离核心
-bash scripts/verify-dual.sh 0.1.5-rc.2      # 显式历史版本（也可多个）
-bash scripts/verify-dual.sh --full         # 原 24 版锚点/双类型 + 21 核心冒烟
-bash scripts/typecheck-dual.sh 0.1.5-rc.2   # 只复验该版 host/client 类型
+bash scripts/verify-dual.sh --list          # 当前默认 9 版集合
+bash scripts/verify-dual.sh --list --full   # 27 版历史全集
+bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
+bash scripts/verify-dual.sh 0.2.2-rc.5      # 复验指定版本（锚点 + 双端类型 + 隔离冒烟）
+bash scripts/verify-dual.sh --full          # 27 版锚点/双端类型 + 24 核心冒烟
+bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅复验该版 host/client 类型
 ```
 
 核心路径可用 `DSHVM_CORE_ROOT` 指向测试目录；单个自定义入口仍用 `smoke-runtime.sh <bin.js> <port>`。历史 `0.1.2-rc.1`、`0.1.5-rc.1`、`0.1.7-alpha.1` 在全集台架里只有锚点/类型层；历史 L3 客户端环境缺口和 L4/真机未验项仍以各节记录为准。默认选版缩减不等于补齐证据，支持声明与运行时默认值均不改变。
@@ -112,7 +116,7 @@ npm run verify:dual        # 一键全量（锚点 + typecheck + 双版本 runti
 
 1. 读 dsh release notes，重点看**客户端锚点包**与 **dsh-settings/session 导出**的增删改。
 2. 一条命令全量回归：`npm run verify:dual`（默认 0.1.1 + 0.1.2）；对新版本则 `check-anchors.mjs <新版>`、`typecheck-dual.sh 0.1.1 <新版>`、`smoke-runtime.sh <新版核心> <port>`。
-3. 更新本文件与 `docs/migrate-alpha-012.md` 的契约点结论。
+3. 更新本文件与 `docs/archive/reviews/migrate-alpha-012.md` 的契约点结论。
 
 > 类型证据（本机核对用，可再生成）：0.1.1 各子包 `.d.ts` 经 `npm pack @deepseek-ai/<pkg>@0.1.1-rc.2` 解包比对。
 
@@ -201,7 +205,7 @@ mic 实际渲染由真实实例佐证：配置完整的 dsh 0.1.1-rc.2 上 `docu
 
 ### 升级结果（2026-09-14，0.1.5-alpha.2 → 0.1.5-rc.2）
 
-- **方式**：原子升级，`systemd-run --unit=upgrade-dsh-015rc2` 独立单元执行（`/mnt/work/upgrade-dsh-015rc2.sh`），失败自动回滚 `/mnt/work/dsh-0.1.5-alpha.2-pre-rollback-20260914-095242.tar.gz`。
+- **方式**：原子升级，`systemd-run --unit=upgrade-dsh-015rc2` 独立单元执行（`<external>/work/upgrade-dsh-015rc2.sh`），失败自动回滚 `<external>/work/dsh-0.1.5-alpha.2-pre-rollback-20260914-095242.tar.gz`。
 - **结果**：`STATUS: OK`；`dsh --version=0.1.5-rc.2`；`/voice-mode` 200；NRestarts=0；journal 0 错误关键字。
 - **0.1.5-rc.1 → 0.1.5-rc.2**：tarball 解包 diff 仅 `package.json`（子包依赖版本号 bump），代码层零变更。
 - **Provider 列表**（升级后实测）：`deepseek-official`, `opencode-go`, `openrouter`, `minimax`；agent-default-model = `minimax / MiniMax-M3`。
@@ -491,7 +495,7 @@ class AgentDefaultModelConfig extends Service {
 
 ### 12.6 测试装置备注
 
-- 本机 `node_modules` 由 `/home/www` 的 pnpm store 链接，root 下 `typecheck-dual.sh` 的 `pnpm add` 报 `ERR_PNPM_UNEXPECTED_STORE`；用 `pnpm_config_store_dir=/home/www/.local/share/pnpm/store/v11` 环境变量绕过（`npm_config_store_dir` 无效）。
+- 本机 `node_modules` 由 `<home>` 的 pnpm store 链接，root 下 `typecheck-dual.sh` 的 `pnpm add` 报 `ERR_PNPM_UNEXPECTED_STORE`；用 `pnpm_config_store_dir=<home>/.local/share/pnpm/store/v11` 环境变量绕过（`npm_config_store_dir` 无效）。
 - `/tmp/dshcore` 在本轮开始时不存在，已按 `ensure-core.sh` 重建三核心。
 
 ---
@@ -659,7 +663,7 @@ class AgentDefaultModelConfig extends Service {
 | L3 runtime 冒烟 | ✅ 宿主端点、中英文界面、设置页（卡片/写入/刷新保留/迁移/热切换/非法值与跨源拒绝） |
 | L4 真流程（真 LLM） | ✅ 2 帧 SSE 音频 / 0 tts-error |
 
-- 环境注记：本机以 root 跑 `typecheck-dual.sh` 时，`node_modules` 由 `www` 的 pnpm store 链入，pnpm 会报 `ERR_PNPM_UNEXPECTED_STORE`（脚本把 `pnpm add` 输出吞掉，表现为「pnpm add 失败」）；设 `pnpm_config_store_dir=/home/www/.local/share/pnpm/store/v11` 即可，与 alpha.2 本身无关。
+- 环境注记：本机以 root 跑 `typecheck-dual.sh` 时，`node_modules` 由 `www` 的 pnpm store 链入，pnpm 会报 `ERR_PNPM_UNEXPECTED_STORE`（脚本把 `pnpm add` 输出吞掉，表现为「pnpm add 失败」）；设 `pnpm_config_store_dir=<home>/.local/share/pnpm/store/v11` 即可，与 alpha.2 本身无关。
 - 已纳入 `verify-dual.sh` 字面量矩阵（14 版锚点/typecheck、11 核心冒烟），`check-dsh-version.sh` 退出 0。插件运行行为零改动，无需发版。
 
 ## 18. 0.2.1-alpha.3 复核（2026-10-15，上游 alpha 通道新版本）
@@ -749,7 +753,7 @@ class AgentDefaultModelConfig extends Service {
 
 ### 遗留（未跑层，如实登记）
 
-- **L4 真 LLM 端到端本轮无法完成——环境/凭据侧原因，与版本无关**：rc.3 上跑 `full-e2e.sh` 得「RPC 三步全 ok、accepted:true，但 SSE 音频帧 0、回复正文为空」；**rc.2 对照组用同一脚本、同一凭据得到完全相同的结果**（排除版本回归）。根因直查到位：隔离 profile 使用的 `DEEPSEEK_API_KEY`（取自 `/root/.env`）直连 `api.deepseek.com` 返回 **HTTP 402 `Insufficient Balance`**（2026-10-26 实测，密钥值不落盘/不进文档）→ **L4 仍为未覆盖层**，待密钥恢复后补跑 rc.3。
+- **L4 真 LLM 端到端本轮无法完成——环境/凭据侧原因，与版本无关**：rc.3 上跑 `full-e2e.sh` 得「RPC 三步全 ok、accepted:true，但 SSE 音频帧 0、回复正文为空」；**rc.2 对照组用同一脚本、同一凭据得到完全相同的结果**（排除版本回归）。根因直查到位：隔离 profile 使用的 `DEEPSEEK_API_KEY`（取自本机环境变量）直连 `api.deepseek.com` 返回 **HTTP 402 `Insufficient Balance`**（2026-10-26 实测，密钥值不落盘/不进文档）→ **L4 仍为未覆盖层**，待密钥恢复后补跑 rc.3。
 - **L4 真实语音闭环（`DSHVM_VOICE_LOOP=1`）未跑**：需本机已缓存 VITS/zipformer 模型（实测本机无模型缓存，缺失时会触发数百 MB 下载）。
 - **桌面端 Electron 冒烟（真 Electron + Xvfb / Windows 宿主）未跑**：本服务器无桌面环境，沿用历史先例登记到 `docs/qa/must-verify-manually.md`，交用户侧补跑（0.2.1-rc.3 核心）。
 
@@ -851,3 +855,103 @@ class AgentDefaultModelConfig extends Service {
 - **与 §27 的关系**：rc.2 已证 L3 客户端恢复正常；rc.3 同脚本同环境一次通过，再次确认环境波动已消除，非版本回归。
 - **矩阵扩展**：`verify-dual.sh` 现行集保持 9 版（rc.2→rc.3 轮换：latest/next 跟进）、历史全集 **24 → 25 版** / 冒烟 **21 → 22 核心**（新增 rc.3 端口 3157）；`check-dsh-version.sh --check` 零未覆盖（巡检脚本已同步 `--list --full` 机读口径，见 §26 后记）。
 - **兼容声明**：`engines.dsh` 维持 `">=0.1.1-rc.2 <0.3.0-0"` 不变——rc.3 落在范围内；对外「已验证至」更新为 **0.2.2-rc.3**（next 通道）。本轮**不发版**（无产品代码变更；L4 仍未覆盖），矩阵与映射先行落盘。
+
+## 29. 0.2.2-rc.4 复核（2026-11-18，scheduled issue 触发的四步验证）
+
+- **发现途径**：scheduled workflow `dsh upstream version check` 每日比对发现 `next=0.2.2-rc.4` 未覆盖，当时 `latest=0.2.2-rc.1`、`alpha=0.2.2-alpha.3` 均已在矩阵内。
+- **依赖面**（`npm view` 实证）：rc.4 的宿主类型包对等依赖仍是 **`cordis ~4.1.0`**（与 rc.1/rc.2/rc.3 同档，0.2.2-rc 线稳定）→ `typecheck-dual.sh` 的 cordis 映射表并入 `0.2.2-rc.1|0.2.2-rc.2|0.2.2-rc.3|0.2.2-rc.4 → 4.1.0`（未知线仍显式报错）。
+- **四层验证结果**：
+
+| 层 | 0.2.2-rc.4 |
+|---|---|
+| L1 锚点（9 个 client.inject 包） | ✅ 9/9（`check-anchors.mjs 0.2.2-rc.4`，registry 直查） |
+| L2 双 typecheck（host + client） | ✅（cordis 4.1.0，补表后实跑通过） |
+| L3 runtime 冒烟（boot + host 三端点 + mic 双语 + 右键菜单 + console 0 error + 设置卡片 16 断言） | ✅ 全绿（隔离核心 `/tmp/dshcore/dsh-0-2-2-rc-4`，端口 3158） |
+| L4 真 LLM 闭环 | ❌ 未跑（沿 §24–§28 口径：账户 is_available=false，不归咎版本） |
+
+- **矩阵扩展**：`verify-dual.sh` 现行集保持 9 版（rc.3→rc.4 轮换：latest/next 跟进）、历史全集 **25 → 26 版** / 冒烟 **22 → 23 核心**（新增 rc.4 端口 3158）；`check-dsh-version.sh --check` 零未覆盖。
+- **兼容声明**：`engines.dsh` 维持 `">=0.1.1-rc.2 <0.3.0-0"` 不变——rc.4 落在范围内；对外「已验证至」更新为 **0.2.2-rc.4**（next 通道）。本轮**不发版**（无产品代码变更；L4 仍未覆盖），矩阵与映射先行落盘。
+
+## 30. 0.2.2-rc.5 复核（2026-11-19，scheduled upstream check 触发）
+
+- **发现途径**：scheduled workflow `dsh upstream version check` 每日比对发现 `next=0.2.2-rc.5` 未覆盖（当时 `latest=0.2.2-rc.1`、`alpha=0.2.2-alpha.3` 均已在矩阵内），按流程开单。
+- **依赖面**（`npm view` 实证）：rc.5 的宿主类型包对等依赖仍是 **`cordis ~4.1.0`**（与 rc.1–rc.4 同档）→ `typecheck-dual.sh` 映射表并入 `0.2.2-rc.1|0.2.2-rc.2|0.2.2-rc.3|0.2.2-rc.4|0.2.2-rc.5 → 4.1.0`。
+- **四层验证结果**：
+
+| 层 | 0.2.2-rc.5 |
+|---|---|
+| L1 锚点（9 个 client.inject 包） | ✅ 9/9 |
+| L2 双 typecheck（host + client） | ✅（cordis 4.1.0） |
+| L3 runtime 冒烟（boot + host 三端点 + mic 双语 + 右键菜单 + console 0 error + 设置卡片 16 断言） | ✅ 全绿（隔离核心 `/tmp/dshcore/dsh-0-2-2-rc-5`，端口 3159） |
+| L4 真 LLM 闭环 | ❌ 未跑（沿既有口径：账户 is_available=false，不归咎版本） |
+
+- **矩阵扩展**：现行集保持 9 版（rc.4→rc.5 轮换：latest/next 跟进）、历史全集 **26 → 27 版** / 冒烟 **23 → 24 核心**（新增 rc.5 端口 3159）；`check-dsh-version.sh --check` 零未覆盖。
+- **兼容声明**：`engines.dsh` 维持 `">=0.1.1-rc.2 <0.3.0-0"` 不变；对外「已验证至」更新为 **0.2.2-rc.5**（next 通道）。本轮**不发版**（无产品代码变更；L4 仍未覆盖），矩阵与映射先行落盘。
+
+## 31. 0.2.3-alpha.2 阻断复核（2026-11-23，四步未通过，不列入矩阵）
+
+- **发现途径**：2026-11-23 巡检 `npm view @deepseek-ai/dsh dist-tags` 得 `alpha=0.2.3-alpha.2`（`latest`/`next` 仍为 `0.2.2-rc.5`），属**新版本线**首个 alpha，历史全集未覆盖。
+- **cordis 映射**（已补并保留旧映射）：0.2.3 线 peer 为 **`~4.2.0-alpha.1`**（`npm view @deepseek-ai/dsh-host-webserver@0.2.3-alpha.2 peerDependencies` 实证），`typecheck-dual.sh` 增 `0.2.3-*) echo 4.2.0-alpha.1`；映射已生效（typecheck 进入真实类型比对，而非「未列出」报错）。
+- **四层结果：两项硬阻塞，未通过**：
+
+| 层 | 0.2.3-alpha.2 | 根因 |
+|---|---|---|
+| L1 锚点（9 个 client.inject） | ❌ **8/9** | `@deepseek-ai/dsh-client-ui-settings-plugins` 在 0.2.3 线**不再发布**（该包最高版本停在 `0.2.2-rc.5`）；`@deepseek-ai/dsh-web-app@0.2.3-alpha.2` 的依赖表已**移除**该包（`0.2.2-rc.5` 中仍存在） |
+| L2 双 typecheck（host+client） | ❌ host 1 error，client 通过 | `AssembledSection` 新增**必填** `order: number`（`dsh-system-prompt@0.2.3-alpha.2` `lib/types/index.d.ts:103`；`0.2.2-rc.5` 同文件**无** `order` 字段）→ `src/index.ts:1420` 的 `system-prompt/assemble` 注入 `{name,text}` 缺 `order` |
+| L3 runtime 冒烟 | ⏸ 未跑 | L1/L2 前置失败，按纪律不伪造通过 |
+| L4 真 LLM 闭环 | ⏸ 未跑 | 沿既有口径（账户 `is_available=false`） |
+
+- **结论**：0.2.3-alpha.2 **不加入** `verify-dual.sh` 现行集与历史全集，不更新对外「已验证至」声明（仍为 0.2.2-rc.5）。
+- **风险（未闭环，需维护者拍板）**：`engines.dsh` 上界仍为 `<0.3.0-0`，**覆盖 0.2.3 线**；而该线已移除设置插件槽包、并改动 prompt section 契约，本插件在 0.2.3-alpha.2 上既无法解析第 9 个 inject，host 类型面也不兼容。两条出路二选一：
+  1. **收敛声明**：`engines.dsh` 上界改为 `<0.2.3-0`，把 0.2.3 线明确排除，等上游契约稳定再适配；
+  2. **适配上游**：inject 改为按版本条件收敛（缺席包不进 `dsh.client.inject`），并为 `AssembledSection.order` 提供跨版本兼容写法（旧版无该字段，直接加会被 excess property 检查拒绝）。
+- **判据**：`order` 语义为「canonical history 重建的排序位」（上游 `SECTION_ORDERS` 集中分配，如 `PLAN_POLICY: 500`/`TEAM_POLICY: 600`），渲染路径 `renderPrompt` 不读取 `order`——故适配不改变现有朗读行为，但需选定与语音段落语义匹配的排序位。
+
+### 31bis. §31 结论勘误（同日二次核查，以本节为准）
+
+§31 依据首轮静态取证写成，二次核查（npm 制品 + 隔离核心实测 + 红队对抗）推翻了其中两点，故勘误：
+
+1. **设置卡槽位未受影响**：`plugins.bundle.config` 从来不是 `dsh-client-ui-settings-plugins` 声明，而是一直由 `@deepseek-ai/dsh-client-ui-plugin-manager` 声明，两版 `slot-contract.ts` 逐字相同；该包停发只是把「内置插件页」并入插件管理页。`settings.plugin.item` 更是自 0.2.2-rc.5 起就无人声明的死槽。因此 §31 推断的「设置卡片挂载受损」**不成立**。
+2. **真实阻塞是另一处**：`AssembledSection` 新增必填 `order` 后，缺该字段的注入对象会被 admission 原样写入 `order: undefined`；`dsh-session` 的 `snapshotAppend` → `snapshotJsonValue` 拒绝 own `undefined` 并抛 `carries non-JSON-serializable data`，**首个语音回合即失败**。此外 0.2.3 在 `system-prompt/assemble` 瀑布结束后按 `a.order - b.order || name` 整体重排（0.2.2 无此步），故 §31 所述「`renderPrompt` 不读 `order`」也是错的——数组顺序即渲染顺序。
+3. 结论由「无法适配」改为「已适配」，四层证据见 §32。
+
+## 32. 0.2.3-alpha.2 复核（2026-11-23，已适配并入矩阵）
+
+- **修复项**：① `src/index.ts` 为注入的 spoken-format section 补稳定排序位 `VOICE_SPOKEN_SECTION_ORDER = 10300`（高于官方已分配末位 `DEPLOYMENT_PERSONA_SUFFIX=10200`，恢复 ≤0.2.2「push 即末尾」语义；该值为稳定契约，改动会触发 admission 的 order-only 更新再 append）；类型用 `AssembledSection & { order: number }` 交叉类型，两种类型面同时成立。② `peerDependencies` 放宽为 `^4.0.1 || ^4.2.0-alpha.1`（4.2.0-alpha.1 属预发布，caret 需显式列出）。③ `smoke-runtime.sh` / `smoke-settings.mjs` 适配 0.2.3 起的宿主 token 鉴权（boot URL 带 `?token=…` 时先换 cookie 再复用；旧核心无 token 自动跳过）。
+- **锚点例外**：`@deepseek-ai/dsh-client-ui-settings-plugins` 在 0.2.3 线停发，但 inject 条目**保留**——≤0.1.5 宿主的 `settings.plugin.item` 由该包声明，删除会危及旧卡；新宿主缺包时客户端按 `dsh-client-modules` 的 graphRows 静默跳过（实测无 console error、卡片正常）。已在 `scripts/check-anchors.mjs` 的 `KNOWN_ABSENT` 登记，检查输出 ⚠ 而非 ❌。
+
+| 层 | 0.2.3-alpha.2 |
+|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外 |
+| L2 双 typecheck（host + client，cordis 4.2.0-alpha.1） | ✅ 全绿；同时回归 0.2.2-rc.5 仍全绿 |
+| L3 runtime 冒烟（隔离核心，端口 3163/3164） | ✅ 全绿（含 mic、设置卡、写入 400/403、console 0 error） |
+| L3 回归 | ✅ 0.2.2-rc.5 全绿（无 token 路径未被破坏） |
+| L4 真 LLM 闭环 | ❌ 未跑（沿用既有口径） |
+
+- **矩阵**：现行集 9 → **10 版**（新增该线最新已验证版，符合治理决策 5 的「每条小版本线最新已验证版」）、历史全集 27 → **28 版**；核心冒烟 8 → **9**（现行）/ 24 → **25**（全量）。CI typecheck 矩阵同步 10 版。
+- **仍存缺口**：① L4 未跑；② `order=10300` 仅保证「排在当前已分配位次之后」，上游若新增 >10300 的内置位次则语义可能变化（不影响正确性）；③ 真实语音往返与桌面端未在 0.2.3 上单独复核。
+
+## 33. engines 准入承诺 × 矩阵一致性守卫（2026-11-23 新增机械门禁）
+
+- **要治的病**：`engines.dsh` 是对外准入承诺，但仓库此前**没有任何**机械校验保证「承诺区间 ⊆ 已实证范围」。2026-11-23 上游开 `0.2.3` 线时（§31bis/§32），`<0.3.0-0` 的声明早已覆盖该线而矩阵里没有任何 0.2.3 实证，且该线会让语音回合崩溃——只能靠人工巡检发现。
+- **处置**：新增 `scripts/check-engines-matrix.mjs`（`npm run check:engines`），判据 R1–R7 见 [依赖政策 §engines 准入承诺 × 验证矩阵](dependency-policy.md)；已接入 CI（`ci.yml` 门禁步骤）与发版门禁（`release.yml`，typecheck 之后、publish 之前）。自测 `test/check-engines-matrix.test.mjs` 覆盖四个事故形态与例外登记（含本次真实事故：上游新增 0.2.3 线但矩阵无该线 → R7 必红）。
+- **当前结论**：`✓ engines.dsh >=0.1.1-rc.2 <0.3.0-0 与矩阵自洽：现行 10 版 / 历史 28 版、区间内已发布 39 版全部有线级实证`。
+- **登记的唯一已知缺口**：`0.1.3` 线——上游只发布过 `0.1.3-alpha.2`，从未成为 latest/next；实测其 9 个注入锚点齐全、宿主 peer 为 cordis `^4.0.2`，技术上可补验（typecheck 映射 + 隔离核心冒烟），因无实际用户面而登记为「已声明未验证」。若要收编，路径已写在 `DECLARED_UNVERIFIED_LINES` 注释里。
+- **说明 R5 的粒度选择**：按 `major.minor`（小版本线）而非三段粒度判定上界。本项目对外声明的是**准入范围**（可宽于逐版实证，README/CONTEXT 有明示），逐版强制会让声明失去意义；而「跨到一条从没验证过的小版本线」是可执行的红线，正对应本次事故。
+
+## 34. 0.2.3-alpha.3 复核（2026-11-29，alpha 线小步跟进）
+
+- **发现途径**：`dsh upstream version check` 每日比对发现 `alpha` 由 `0.2.3-alpha.2` 前进到 **`0.2.3-alpha.3`**（`latest`/`next` 仍为 `0.2.2-rc.5`）。
+- **依赖面变化**：cordis peer 由 `~4.2.0-alpha.1` 上调为 **`~4.2.0-alpha.2`** → `typecheck-dual.sh` 按线细分为
+  `0.2.3-alpha.2 → 4.2.0-alpha.1`、`0.2.3-alpha.3 → 4.2.0-alpha.2`（保留旧映射，不合并成通配，避免下次仍靠猜）。
+- **四层结果**：
+
+| 层 | 0.2.3-alpha.3 |
+|---|---|
+| L1 锚点 | ✅ 8 项存在 + 1 项已登记例外（`settings-plugins` 在该线停发） |
+| L2 双 typecheck（host + client，cordis 4.2.0-alpha.2） | ✅ 全绿 |
+| L3 runtime 冒烟（隔离核心 `/tmp/dshcore/dsh-0-2-3-alpha-3`，端口 3170） | ✅ 全绿（mic、设置卡、写入 400/403、console 0 error） |
+| L4 真 LLM 闭环 | ⏸ 未在本版本单独跑（`npm run verify:l4` 走引擎直连，与宿主版本无关） |
+
+- **矩阵**：现行集保持 10 版（`0.2.3-alpha.2` → `0.2.3-alpha.3` 轮换，符合「每条线最新已验证版」）；历史全集 28 → **29 版**、核心冒烟 25 → **26**。CI typecheck 矩阵与 `check-anchors` 默认集同步。
+- **兼容声明**：`engines.dsh` 不变；对外「已验证至」更新为 **0.2.3-alpha.3**。本轮无产品代码变更，**不发版**。
